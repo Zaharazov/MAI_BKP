@@ -21,12 +21,12 @@ private var mSum = 0f
 private var mCount = 0
 private var aSum = 0f
 private var aCount = 0
-private var currentAdvertiseCallback: AdvertiseCallback? = null
+private var currentScanCallback: ScanCallback? = null
 
 class MainActivity : ComponentActivity() {
     private val permissionsGiven = mutableStateOf(false)
     private val permissions = arrayOf(
-        Manifest.permission.BLUETOOTH_ADVERTISE,
+        Manifest.permission.BLUETOOTH_SCAN,
         Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.ACCESS_FINE_LOCATION
     )
@@ -54,25 +54,46 @@ class MainActivity : ComponentActivity() {
 fun MainScreen() {
     val context = LocalContext.current
 
+    val filter = remember { ScanFilter.Builder()
+        .setServiceUuid(ParcelUuid.fromString("b703abd3-fd25-49a8-a479-603255c9ef49"))
+        .build() }
+    val filters = remember { listOf(filter) }
+
+    val fastSettings = remember { ScanSettings.Builder()
+        .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+        .build() }
+
+    val safeSettings = remember { ScanSettings.Builder()
+        .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
+        .build() }
+
+    val balancedSettings = remember { ScanSettings.Builder()
+        .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+        .build() }
+
     var aShow by remember { mutableFloatStateOf(0f) }
     var mShow by remember { mutableFloatStateOf(0f) }
     var mAvgShow by remember { mutableFloatStateOf(0f) }
+    var aAvgShow by remember { mutableFloatStateOf(0f) }
     var insideTransport by remember { mutableStateOf(false) }
     var BLEMode by remember { mutableStateOf("ENERGY_SAVE") }
 
-    val threshold = 0.15f
+    val threshold = 0.34f
+    val aWindow = remember { ArrayDeque<Float>() }
     val mWindow = remember { ArrayDeque<Float>() }
     val mValues = 15
+    val aValues = 10
+
     var transportStartThreshold by remember { mutableIntStateOf(0) }
     var transportEndThreshold by remember { mutableIntStateOf(0) }
 
     val bluetoothManager = remember { context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager }
-    val advertiser = bluetoothManager.adapter?.bluetoothLeAdvertiser
+    val scanner = remember { bluetoothManager.adapter?.bluetoothLeScanner }
     val sensorManager = remember { context.getSystemService(Context.SENSOR_SERVICE) as SensorManager }
 
     val sensorListener = remember {
         object : SensorEventListener {
-            private var mLast = 0f
+            var mLast = 0f
             override fun onSensorChanged(event: SensorEvent) {
                 if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
                     val x = event.values[0]
@@ -97,30 +118,44 @@ fun MainScreen() {
         }
     }
 
+    var packetsCount by remember { mutableIntStateOf(0) }
+
     @SuppressLint("MissingPermission")
-    fun updateBLE(isFast: Boolean) {
+    fun updateBLE(targetMode: String) {
         try {
-            currentAdvertiseCallback?.let { advertiser?.stopAdvertising(it) }
-            val settings = AdvertiseSettings.Builder()
-                .setAdvertiseMode(if (isFast) AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
-                .setConnectable(false).build()
-            val data = AdvertiseData.Builder()
-                .addServiceUuid(ParcelUuid.fromString("b703abd3-fd25-49a8-a479-603255c9ef49")).build()
-            val newCallback = object : AdvertiseCallback() {}
-            currentAdvertiseCallback = newCallback
-            advertiser?.startAdvertising(settings, data, newCallback)
-            BLEMode = if (isFast) "FAST_MESH" else "ENERGY_SAVE"
+            currentScanCallback?.let { scanner?.stopScan(it) }
+
+            val settings = when (targetMode) {
+                "FAST_MESH" -> fastSettings
+                "BALANCED" -> balancedSettings
+                else -> safeSettings
+            }
+
+            val newCallback = object : ScanCallback() {
+                override fun onScanResult(callbackType: Int, result: ScanResult) {
+                    packetsCount++
+                }
+            }
+
+            currentScanCallback = newCallback
+            scanner?.startScan(filters, settings, newCallback)
+            BLEMode = targetMode
         } catch (e: Exception) {}
     }
 
     LaunchedEffect(Unit) {
-        updateBLE(false)
+        updateBLE("ENERGY_SAVE")
+        val aSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val mSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+
         while(true) {
-            sensorManager.registerListener(sensorListener, sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), 200_000)
-            sensorManager.registerListener(sensorListener, sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD), 200_000)
+            sensorManager.registerListener(sensorListener, aSensor, 200_000)
+            sensorManager.registerListener(sensorListener, mSensor, 200_000)
+            delay(200)
 
             repeat(6) {
                 delay(1000)
+
                 val mSix = if (mCount > 0) sqrt(mSum / mCount) else 0f
                 val aSix = if (aCount > 0) sqrt(aSum / aCount) else 0f
                 mShow = mSix; aShow = aSix
@@ -128,29 +163,39 @@ fun MainScreen() {
                 mSum = 0f; mCount = 0; aSum = 0f; aCount = 0
             }
 
+            sensorManager.unregisterListener(sensorListener)
+
             var statusChanged = false
             while (!statusChanged) {
-                delay(1000)
+                sensorListener.mLast = 0f
+
+                sensorManager.registerListener(sensorListener, aSensor, 200_000)
+                sensorManager.registerListener(sensorListener, mSensor, 200_000)
+                delay(500)
+                sensorManager.unregisterListener(sensorListener)
+
                 val mRMS = if (mCount > 0) sqrt(mSum / mCount) else 0f
                 val aRMS = if (aCount > 0) sqrt(aSum / aCount) else 0f
                 mShow = mRMS; aShow = aRMS
                 mWindow.add(mRMS); if (mWindow.size > mValues) mWindow.removeFirst()
+                aWindow.add(aRMS); if (aWindow.size > aValues) aWindow.removeFirst()
 
-                val mAvg5s = if (mWindow.size >= 5) {
-                    val s = mWindow.size
-                    (mWindow[s-1] + mWindow[s-2] + mWindow[s-3] + mWindow[s-4] + mWindow[s-5]) / 5f
-                } else 0f
+                val mAvg5s = if (mWindow.isNotEmpty()) mWindow.takeLast(5).average().toFloat() else 0f
+                val aAvg5s = if (aWindow.isNotEmpty()) aWindow.takeLast(5).average().toFloat() else 0f
                 mAvgShow = mAvg5s
+                aAvgShow = aAvg5s
 
-                if (mRMS > 0.3f) {
+                if (mRMS > 0.72f) {
                     transportStartThreshold = (transportStartThreshold + 1).coerceAtMost(6)
                     if (transportStartThreshold >= 6) insideTransport = true
                 } else transportStartThreshold = 0
 
                 if (insideTransport) {
-                    if (aRMS > 1.0f && mRMS < 0.4f) {
+                    if (aRMS > 2.0f && mRMS < 0.62f) {
                         transportEndThreshold++
-                        if (transportEndThreshold >= 30) { insideTransport = false; transportEndThreshold = 0 }
+                        if (transportEndThreshold >= 30) {
+                            insideTransport = false; transportEndThreshold = 0
+                        }
                     } else transportEndThreshold = 0
                 }
 
@@ -158,26 +203,40 @@ fun MainScreen() {
                     if (mAvg5s < threshold) "FAST_MESH"
                     else "ENERGY_SAVE"
                 } else {
-                    if (aRMS > 1.1f) "FAST_MESH" else "ENERGY_SAVE"
+                    if (aAvg5s > 2.1f) "BALANCED" else "ENERGY_SAVE"
                 }
 
                 if (resultBLEMode != BLEMode) {
-                    updateBLE(resultBLEMode == "FAST_MESH")
+                    updateBLE(resultBLEMode)
                     statusChanged = true
                 }
                 mSum = 0f; mCount = 0; aSum = 0f; aCount = 0
+                delay(500)
             }
 
-            sensorManager.unregisterListener(sensorListener)
-            val sleepAfter = if (BLEMode == "ENERGY_SAVE") 35_000L else 25_000L
-            delay(sleepAfter)
+            when (BLEMode) {
+                "FAST_MESH" -> {
+                    delay(1_000L)
+                    updateBLE("BALANCED")
+                    delay(22_000L)
+                }
+                "BALANCED" -> {
+                    delay(20_000L)
+                }
+                else -> {
+                    delay(39_000L)
+                }
+            }
         }
     }
 
     Column {
         Text("BLE_MODE: $BLEMode")
         Text("STATUS_TRANSPORT: $insideTransport")
-        Text("AVG_MAG: %.3f".format(mAvgShow))
-        Text("MAG_RMS: %.3f | ACC_RMS: %.3f".format(mShow, aShow))
+
+        Text("mAvgShow: $mAvgShow")
+        Text("aAvgShow: $aAvgShow")
+
+        Text("Packets detected: $packetsCount")
     }
 }
