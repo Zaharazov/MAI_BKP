@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-    namespace = "com.example.testapp"
+    namespace = "ru.mai.zahar.ble"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.testapp"
+        applicationId = "ru.mai.zahar.ble"
         minSdk = 24
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.2"
     }
 
     buildTypes {
