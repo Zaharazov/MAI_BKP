@@ -62,8 +62,8 @@ fun MainScreen() {
             sensorProvider.register()
             delay(200)
 
-            repeat(6) {
-                delay(1000)
+            repeat(3) {
+                delay(2000)
                 val mSix = if (sensorProvider.mCount > 0) sqrt(sensorProvider.mSum / sensorProvider.mCount) else 0f
                 val aSix = if (sensorProvider.aCount > 0) sqrt(sensorProvider.aSum / sensorProvider.aCount) else 0f
                 mShow = mSix
@@ -81,7 +81,7 @@ fun MainScreen() {
                 sensorProvider.mLast = 0f
 
                 sensorProvider.register()
-                delay(500)
+                delay(450)
                 sensorProvider.unregister()
 
                 val result = contextManager.processMetrics(
@@ -102,20 +102,20 @@ fun MainScreen() {
                 }
 
                 sensorProvider.mSum = 0f; sensorProvider.mCount = 0; sensorProvider.aSum = 0f; sensorProvider.aCount = 0
-                delay(500)
+                delay(550)
             }
 
             when (BLEMode) {
                 "FAST_MESH" -> {
                     delay(1_000L)
                     BLEMode = bleScannerManager.updateBLE("BALANCED")
-                    delay(22_000L)
+                    delay(23_000L)
                 }
                 "BALANCED" -> {
-                    delay(20_000L)
+                    delay(21_000L)
                 }
                 else -> {
-                    delay(39_000L)
+                    delay(40_000L)
                 }
             }
         }

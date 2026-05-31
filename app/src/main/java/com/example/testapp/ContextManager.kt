@@ -31,7 +31,7 @@ class ContextManager {
         }
 
         if (insideTransport) {
-            if (aRMS > 2.0f && mRMS < 0.62f) {
+            if (aRMS > 1.9f && mRMS < 0.62f) {
                 transportEndThreshold++
                 if (transportEndThreshold >= 25) {
                     insideTransport = false; transportEndThreshold = 0
